@@ -1,0 +1,14 @@
+[project]
+name = "motor-thermal-modeling"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Riley Pieper", email = "rgpieper@umich.edu" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
