@@ -24,6 +24,25 @@ WYE_WINDING_WEIGHTS = {"active": 1.0, "inactive": 2.0}
 _ANALYZIR_TIME_FMT = "%Y-%m-%d %H:%M:%S:%f"
 
 
+def _roi_average(df: pd.DataFrame, label: str, path: str) -> npt.NDArray:
+    """Average the ROI column(s) whose name starts with `label`.
+
+    Matching is by prefix, so it ignores the export suffix
+    (e.g. ".Avg. (?)") and only depends on the ROI name. ROI names are
+    user-assigned in AnalyzIR, so this raises a clear error -- listing the
+    available columns -- when the expected name isn't present, rather than
+    guessing synonyms.
+    """
+    mask = df.columns.str.startswith(label)
+    if not mask.any():
+        raise ValueError(
+            f"No ROI column starting with {label!r} in {path}. "
+            f"Available columns: {list(df.columns)}. Pass winding_weights "
+            f"and/or frame_label to match your ROI names."
+        )
+    return df.loc[:, mask].to_numpy().mean(axis=1)
+
+
 @dataclass(frozen=True)
 class TemperatureStream:
     """Winding and housing temperature timeseries from the thermal camera.
@@ -72,15 +91,11 @@ def load_analyzir_csv(
     total = sum(winding_weights.values())
     winding = np.zeros(len(t))
     for label, weight in winding_weights.items():
-        mask = df.columns.str.startswith(label)
-        assert mask.any(), f"No column starting with '{label}' in {path}."
-        winding += weight * df.loc[:, mask].to_numpy().mean(axis=1)
+        winding += weight * _roi_average(df, label, path)
     winding /= total
 
     # Housing/frame ROI column(s).
-    frame_mask = df.columns.str.startswith(frame_label)
-    assert frame_mask.any(), f"No column starting with '{frame_label}'."
-    frame = df.loc[:, frame_mask].to_numpy().mean(axis=1)
+    frame = _roi_average(df, frame_label, path)
 
     # Convert to Celsius if needed.
     if unit.upper() == "F":
