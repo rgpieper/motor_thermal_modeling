@@ -23,3 +23,9 @@ build-backend = "hatchling.build"
 dev = [
     "pytest>=9.0.3",
 ]
+
+[tool.pytest.ini_options]
+# Import the package straight from src so tests don't depend on the
+# editable install (cloud sync duplicates .pth files and breaks it).
+pythonpath = ["src"]
+testpaths = ["tests"]
