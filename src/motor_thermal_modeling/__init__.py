@@ -1,6 +1,5 @@
 """Motor thermal modeling: simulate and fit lumped-parameter thermal models."""
 
-from .data import load_compiled_mat
 from .dataset import Trial
 from .identification import fit, identify_regression, refine_output_error
 from .models import simulate_linear
@@ -14,5 +13,4 @@ __all__ = [
     "identify_regression",
     "refine_output_error",
     "fit",
-    "load_compiled_mat",
 ]
