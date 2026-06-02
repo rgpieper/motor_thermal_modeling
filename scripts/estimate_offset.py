@@ -28,7 +28,10 @@ import numpy as np
 # Run without depending on the editable install (cloud sync can break it).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from motor_thermal_modeling.data.assemble import assemble_trial  # noqa: E402
+from motor_thermal_modeling.data.assemble import (  # noqa: E402
+    assemble_trial,
+    heating_onset_index,
+)
 from motor_thermal_modeling.data.daq import (  # noqa: E402
     DAQStream,
     load_daq_csv,
@@ -105,8 +108,7 @@ def estimate_offset(
     # (daq clock). The voltage step is sharp/precise; the winding rise lags.
     base = temp.winding[:200].mean()
     t0_T = temp.t[int(np.argmax(temp.winding > base + rise_C))]
-    vth = 0.05 * np.abs(daq.voltage).max()
-    t0_V = daq.t[int(np.argmax(np.abs(daq.voltage) > vth))]
+    t0_V = daq.t[heating_onset_index(daq.voltage, daq.t)]
     seed = t0_T - t0_V  # offset if the rise == onset (an upper bound, ~)
 
     # Physically valid offset window:

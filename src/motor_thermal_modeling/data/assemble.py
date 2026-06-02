@@ -28,6 +28,39 @@ from .thermal_camera import TemperatureStream
 Current = Union[float, npt.ArrayLike]
 
 
+def heating_onset_index(
+    voltage: npt.ArrayLike,
+    t: npt.ArrayLike,
+    voltage_onset_frac: float = 0.05,
+    min_on_s: float = 0.5,
+) -> int:
+    """Index where the voltage sustains a rise (debounced against glitches).
+
+    Returns the first sample that begins a run of at least `min_on_s` above
+    the threshold, so a brief turn-on spike or noise glitch is ignored and
+    the real power-on is found.
+
+    Args:
+        voltage: Voltage samples.
+        t: Matching time vector [s] (used to size the debounce window).
+        voltage_onset_frac: Threshold as a fraction of peak |voltage|.
+        min_on_s: Minimum sustained-above duration to count as on [s].
+
+    Returns:
+        Index of the heating onset.
+    """
+    v = np.abs(np.asarray(voltage, dtype=float))
+    above = v > voltage_onset_frac * v.max()
+    dt = float(np.median(np.diff(np.asarray(t, dtype=float))))
+    n = max(1, int(round(min_on_s / dt)))
+    if n == 1:
+        return int(np.argmax(above))
+    # Run length of consecutive "above" samples ending at each position.
+    run = np.convolve(above.astype(int), np.ones(n, dtype=int), mode="valid")
+    hits = np.where(run == n)[0]
+    return int(hits[0]) if hits.size else int(np.argmax(above))
+
+
 def assemble_trial(
     temp: TemperatureStream,
     daq: DAQStream,
@@ -63,10 +96,9 @@ def assemble_trial(
     # Heat input on the DAQ clock: q = V * I.
     q_daq = daq.voltage * np.asarray(current, dtype=float)
 
-    # Heating onset on the DAQ clock (a sharp voltage step), mapped to the
-    # temperature clock via the offset.
-    vth = voltage_onset_frac * np.abs(daq.voltage).max()
-    i_on = int(np.argmax(np.abs(daq.voltage) > vth))
+    # Heating onset on the DAQ clock (sustained voltage step, glitch-robust),
+    # mapped to the temperature clock via the offset.
+    i_on = heating_onset_index(daq.voltage, daq.t, voltage_onset_frac)
     t_start = daq.t[i_on] + offset
 
     # Common uniform grid from heating onset to end of the temperature record.
