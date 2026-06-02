@@ -136,8 +136,13 @@ def refine_output_error(
     scale_h = np.sqrt((1.0 - weight_W) / n_h)
 
     # Optimize log-params to enforce positivity and improve conditioning.
+    # Guard against a degenerate (non-physical, <=0) regression seed -- which
+    # can happen on badly misaligned data -- so log() stays finite.
     x0 = np.log(
-        [params0.Rwa, params0.Rha, params0.Rwh, params0.Cw, params0.Ch]
+        np.maximum(
+            [params0.Rwa, params0.Rha, params0.Rwh, params0.Cw, params0.Ch],
+            1e-6,
+        )
     )
 
     def residuals(x: npt.NDArray) -> npt.NDArray:

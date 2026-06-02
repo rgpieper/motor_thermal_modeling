@@ -16,6 +16,7 @@ Usage:
 
 import sys
 import time
+from datetime import datetime
 
 import matplotlib.pyplot as plt
 import nidaqmx
@@ -59,9 +60,25 @@ def detect_device() -> str:
     return names[0]
 
 
-def save_csv(times: list[float], volts: list[float], path: str) -> None:
-    """Write the collected samples to a CSV (Time [s], Voltage [V])."""
-    pd.DataFrame({"Time": times, "Voltage": volts}).to_csv(path, index=False)
+def save_csv(
+    times: list[float],
+    volts: list[float],
+    path: str,
+    start_dt: "datetime | None" = None,
+) -> None:
+    """Write the collected samples to a CSV.
+
+    Columns are `Time` (seconds from start) and `Voltage` [V]. If `start_dt`
+    is given, an absolute `Datetime` column is added (start_dt + Time), so
+    this stream shares a wall-clock with the thermal-camera timestamps and
+    can be aligned without a clock-offset search.
+    """
+    df = pd.DataFrame({"Time": times, "Voltage": volts})
+    if start_dt is not None:
+        df["Datetime"] = pd.to_datetime(start_dt) + pd.to_timedelta(
+            df["Time"], unit="s"
+        )
+    df.to_csv(path, index=False)
 
 
 def main(filename: str = "DEMO_REC.csv") -> None:
@@ -104,6 +121,9 @@ def main(filename: str = "DEMO_REC.csv") -> None:
 
         print("Collecting. Press Ctrl+C to stop and save.")
         task.start()
+        # Wall-clock at acquisition start; stamped onto every sample so this
+        # stream can be aligned to the thermal-camera clock by absolute time.
+        start_dt = datetime.now()
         last_checkpoint = time.monotonic()
 
         try:
@@ -122,7 +142,7 @@ def main(filename: str = "DEMO_REC.csv") -> None:
                 # Periodically flush to disk so a crash can't lose it all.
                 now = time.monotonic()
                 if CHECKPOINT_S and now - last_checkpoint >= CHECKPOINT_S:
-                    save_csv(times, volts, filename)
+                    save_csv(times, volts, filename, start_dt)
                     last_checkpoint = now
 
                 # Sleep so we poll, rather than busy-wait pinning the CPU.
@@ -141,7 +161,7 @@ def main(filename: str = "DEMO_REC.csv") -> None:
                 volts.extend(tail)
             except Exception:
                 pass  # task may already be stopped; save what we have
-            save_csv(times, volts, filename)
+            save_csv(times, volts, filename, start_dt)
             print(f"Saved {len(volts)} samples to {filename}")
 
 
