@@ -11,6 +11,7 @@ from .dataset import Trial
 from .identification import fit, identify_regression, refine_output_error
 from .limits import (
     capability_curve,
+    capability_curve_by_time,
     continuous_current,
     peak_current,
     plot_capability_curve,
@@ -33,6 +34,7 @@ __all__ = [
     "runaway_current",
     "time_to_failure",
     "capability_curve",
+    "capability_curve_by_time",
     "peak_current",
     "plot_capability_curve",
     "TemperatureStream",

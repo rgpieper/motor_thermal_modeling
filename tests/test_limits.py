@@ -7,12 +7,17 @@ behavior and the peak-current inversion.
 
 import math
 
+import matplotlib
+
+matplotlib.use("Agg")  # headless: no display needed for the plotting smoke test
 import numpy as np
+import pytest
 
 from motor_thermal_modeling.limits import (
     capability_curve,
     continuous_current,
     peak_current,
+    plot_capability_curve,
     time_to_failure,
 )
 from motor_thermal_modeling.models import simulate_nonlinear
@@ -76,3 +81,33 @@ def test_peak_current_inverts_curve():
     i_peak = peak_current(PARAMS, MOTOR, duration, T_SAFE, T_AMBIENT)
     t_fail = time_to_failure(PARAMS, MOTOR, i_peak, T_SAFE, T_AMBIENT)
     assert abs(t_fail - duration) / duration < 0.05
+
+
+def test_plot_capability_curve_smoke():
+    """The plot builds in each axis mode and validates its inputs.
+
+    A plotting function can't assert visual content, but this confirms it
+    produces a Figure for the current/torque/both axis modes without error,
+    and that the torque axis requires a torque constant. Kept fast with a
+    short time window and few points.
+    """
+    import matplotlib.pyplot as plt
+
+    common = dict(min_time=10.0, max_time=60.0, n=4)
+    assert plot_capability_curve(
+        PARAMS, MOTOR, T_SAFE, T_AMBIENT, **common
+    ) is not None
+    assert plot_capability_curve(
+        PARAMS, MOTOR, T_SAFE, T_AMBIENT,
+        torque_constant=0.15, axis="both", **common,
+    ) is not None
+    assert plot_capability_curve(
+        PARAMS, MOTOR, T_SAFE, T_AMBIENT,
+        torque_constant=0.15, axis="torque", **common,
+    ) is not None
+    # Torque axis without a torque constant is an error.
+    with pytest.raises(ValueError):
+        plot_capability_curve(
+            PARAMS, MOTOR, T_SAFE, T_AMBIENT, axis="torque", **common
+        )
+    plt.close("all")
