@@ -47,21 +47,6 @@ from motor_thermal_modeling.identification import (  # noqa: E402
 from motor_thermal_modeling.models import simulate_linear  # noqa: E402
 
 
-def _early_winding_rmse(params, trial: Trial, window_s: float) -> float:
-    """Winding-trajectory RMSE over the early window after heating onset.
-
-    Alignment information lives in the early winding transient. The full
-    trajectory is dominated by slow dynamics and is nearly insensitive to
-    the offset, so restricting to an early window makes Delta identifiable.
-    """
-    n = max(2, int(window_s / (trial.t[1] - trial.t[0])))
-    TW, _ = simulate_linear(
-        params, trial.t, trial.q, trial.T_ambient,
-        Tw0=trial.Tw[0], Th0=trial.Th[0],
-    )
-    return float(np.sqrt(np.mean((TW[:n] - trial.Tw[:n]) ** 2)))
-
-
 def estimate_offset(
     temp: TemperatureStream,
     daq: DAQStream,
@@ -70,62 +55,83 @@ def estimate_offset(
     window_s: float = 300.0,
     max_lag: float = 90.0,
     post_margin: float = 10.0,
-    min_baseline_s: float = 2.0,
     coarse: float = 1.0,
     fine: float = 0.1,
     rise_C: float = 0.3,
 ) -> float:
     """Estimate the daq->temp clock offset that best explains the data.
 
-    Coarse-then-fine 1-D search using the (fast) regression fit's trajectory
-    RMSE as the objective. The search is restricted to physically valid
-    offsets: the heating onset must fall after the temperature recording
-    began (so there is real pre-heating baseline, not interpolation
-    clamping) and no later than the visible winding rise. Without these
-    bounds the search can find a spurious minimum where clamped, artificially
-    flat early data fakes a low RMSE.
+    The offset is the only thing that aligns the heat input to the measured
+    temperature, so the search holds the temperature window FIXED (a common
+    grid over the whole recording, independent of the offset) and slides only
+    q. The objective is the winding RMSE over an early window spanning the
+    rise -- where alignment is identifiable (the full trajectory is dominated
+    by slow dynamics and is nearly insensitive to the offset).
+
+    Holding the window fixed is what makes the estimate well-posed: if instead
+    each candidate trial were trimmed to its own heating onset, the objective
+    would be confounded with where the window starts, and the result would
+    depend on the onset definition rather than on the physical alignment.
 
     Args:
         temp: Temperature stream.
         daq: DAQ voltage stream.
         current: Prescribed current [A] (scalar or per-sample array).
         dt: Common-grid sample period used during the search [s].
-        window_s: Length of the early window the objective is evaluated over
-            [s] -- where the offset is identifiable.
+        window_s: Length of the early (post-rise) window scored [s].
         max_lag: Largest plausible lag of the visible winding rise behind the
             true heating onset [s] -- lower bound on the search.
-        post_margin: Allow the onset slightly past the detected rise, in case
-            onset detection fired early [s].
-        min_baseline_s: Require at least this much pre-heating baseline [s].
+        post_margin: Allow q's turn-on slightly past the visible rise [s].
         coarse: Coarse search step [s].
         fine: Fine search step [s].
-        rise_C: Winding rise above baseline used to seed the onset [C].
+        rise_C: Winding rise above baseline marking the rise onset [C].
 
     Returns:
         The estimated offset Delta [s] (temp_time = daq_time + Delta).
     """
-    # Independent onset detection: winding rise (temp clock) vs voltage step
-    # (daq clock). The voltage step is sharp/precise; the winding rise lags.
+    # Onset references: winding rise (temp clock) and the sustained voltage
+    # step (daq clock, glitch-robust).
     base = temp.winding[:200].mean()
     t0_T = temp.t[int(np.argmax(temp.winding > base + rise_C))]
     t0_V = daq.t[heating_onset_index(daq.voltage, daq.t)]
-    seed = t0_T - t0_V  # offset if the rise == onset (an upper bound, ~)
+    seed = t0_T - t0_V  # offset that puts q's turn-on at the visible rise
 
-    # Physically valid offset window:
-    #   heating onset (t_start = t0_V + offset) must satisfy
-    #   temp.t[0] + min_baseline <= t_start <= t0_T + post_margin
-    lo = max(seed - max_lag, temp.t[0] + min_baseline_s - t0_V)
-    hi = seed + post_margin
+    q_daq = daq.voltage * np.asarray(current, dtype=float)
+
+    # Fixed temperature grid/window over the whole recording (offset-free).
+    T0 = temp.t[0]
+    grid = np.arange(0.0, temp.t[-1] - T0, dt)
+    times = T0 + grid
+    Tw = np.interp(times, temp.t, temp.winding)
+    Th = np.interp(times, temp.t, temp.frame)
+    pre = times < t0_T
+    ambient = float(np.concatenate([Tw[pre], Th[pre]]).mean())
+
+    # Score window: spans the winding rise (a bit before to window_s after).
+    rise_i = int((t0_T - T0) / dt)
+    w0 = max(0, rise_i - int(30.0 / dt))
+    w1 = rise_i + int(window_s / dt)
 
     def cost(offset: float) -> float:
-        trial = assemble_trial(temp, daq, current, offset=offset, grid_dt=dt)
-        return _early_winding_rmse(identify_regression(trial), trial, window_s)
+        # Only q moves with the offset; the temperature window is fixed.
+        q = np.clip(
+            np.interp(times, daq.t + offset, q_daq, left=0.0, right=0.0),
+            0.0, None,
+        )
+        trial = Trial(t=grid, q=q, Tw=Tw, Th=Th, T_ambient=ambient)
+        p = identify_regression(trial)
+        if min(p.Rwa, p.Rha, p.Rwh, p.Cw, p.Ch) <= 0.0:
+            return 1e6  # non-physical fit -> reject this offset
+        TW, _ = simulate_linear(p, grid, q, ambient, Tw0=Tw[0], Th0=Th[0])
+        r = float(np.sqrt(np.mean((TW[w0:w1] - Tw[w0:w1]) ** 2)))
+        return r if np.isfinite(r) else 1e6
 
-    # Coarse search across the valid window, then refine near the best.
+    # Coarse-then-fine search over a physically bounded offset range.
+    lo, hi = seed - max_lag, seed + post_margin
     coarse_grid = np.arange(lo, hi + 1e-9, coarse)
     best = coarse_grid[int(np.argmin([cost(o) for o in coarse_grid]))]
     fine_grid = best + np.arange(-coarse, coarse + 1e-9, fine)
-    best = float(np.clip(fine_grid[int(np.argmin([cost(o) for o in fine_grid]))], lo, hi))
+    best = float(fine_grid[int(np.argmin([cost(o) for o in fine_grid]))])
     return best
 
 
