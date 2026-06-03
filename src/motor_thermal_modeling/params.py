@@ -98,10 +98,12 @@ class MotorConstants:
 
     Attributes:
         Rw0: Winding resistance at T_ref [Ohm].
-        alpha: Thermal coefficient of resistivity [1/C].
-        T_ref: Reference temperature at which Rw0 was measured [C].
+        alpha: Thermal coefficient of resistance [1/C]. Defaults to copper
+            (0.00393), which most motor windings are; override if needed.
+        T_ref: Reference temperature at which Rw0 was measured [C]. Defaults
+            to 25 (room temperature).
     """
 
     Rw0: float
-    alpha: float
-    T_ref: float
+    alpha: float = 0.00393  # copper TCR [1/C]
+    T_ref: float = 25.0

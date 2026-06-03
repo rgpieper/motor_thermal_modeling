@@ -161,6 +161,40 @@ def refine_output_error(
     return ThermalParams(*np.exp(result.x))
 
 
+# Generic physically-plausible parameters, used as a last-resort refine seed
+# when the regression returns non-physical values on every trial.
+_FALLBACK_SEED = ThermalParams(Rwa=10.0, Rha=10.0, Rwh=1.0, Cw=10.0, Ch=100.0)
+
+
+def _is_physical(p: ThermalParams) -> bool:
+    """True if all parameters are finite and positive."""
+    vals = (p.Rwa, p.Rha, p.Rwh, p.Cw, p.Ch)
+    return all(np.isfinite(v) and v > 0.0 for v in vals)
+
+
+def _refine_seed(trials: list[Trial]) -> ThermalParams:
+    """A physical starting point for the output-error refine.
+
+    The integral-form regression can return non-physical parameters on a
+    low-excitation or noisy trial, and stacking such a trial poisons a
+    multi-trial regression. Refining from a non-physical seed is not just
+    inaccurate -- near-zero resistances make the simulated system stiff, so
+    the solver stalls. Prefer the combined regression when it's physical;
+    otherwise fall back to the most-excited single trial's regression, then
+    to a generic seed. The refine does the real fitting; it only needs a
+    reasonable, physical starting point.
+    """
+    combined = identify_regression(trials)
+    if _is_physical(combined):
+        return combined
+    # Most-excited trial first (largest winding temperature rise).
+    for tr in sorted(trials, key=lambda t: -(t.Tw.max() - t.T_ambient)):
+        single = identify_regression(tr)
+        if _is_physical(single):
+            return single
+    return _FALLBACK_SEED
+
+
 def fit(
     trials: Trials,
     weight_W: float = 0.8,
@@ -177,7 +211,8 @@ def fit(
     Returns:
         The fitted ThermalParams.
     """
-    params0 = identify_regression(trials)
+    trials = _as_list(trials)
+    params0 = _refine_seed(trials)
     if refine:
         return refine_output_error(trials, params0, weight_W)
     return params0
