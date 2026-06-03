@@ -9,7 +9,7 @@ from .data import (
 )
 from .dataset import Trial
 from .identification import fit, identify_regression, refine_output_error
-from .models import simulate_linear
+from .models import simulate_linear, simulate_nonlinear
 from .params import MotorConstants, ThermalParams
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "MotorConstants",
     "Trial",
     "simulate_linear",
+    "simulate_nonlinear",
     "identify_regression",
     "refine_output_error",
     "fit",

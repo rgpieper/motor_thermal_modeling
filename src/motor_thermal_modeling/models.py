@@ -14,8 +14,9 @@ from typing import Optional
 import numpy as np
 import numpy.typing as npt
 from scipy import signal
+from scipy.integrate import solve_ivp
 
-from .params import ThermalParams
+from .params import MotorConstants, ThermalParams
 
 
 def simulate_linear(
@@ -68,3 +69,76 @@ def simulate_linear(
     TW = y[:, 0] + T_ambient
     TH = y[:, 1] + T_ambient
     return TW, TH
+
+
+def simulate_nonlinear(
+    params: ThermalParams,
+    motor: MotorConstants,
+    t: npt.ArrayLike,
+    current: npt.ArrayLike,
+    T_ambient: float,
+    Tw0: Optional[float] = None,
+    Th0: Optional[float] = None,
+    rtol: float = 1e-6,
+    atol: float = 1e-8,
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """Simulate winding/housing temperature under a current input.
+
+    Unlike the linear model, the input is motor current and the heat into the
+    winding is computed internally from the temperature-dependent winding
+    resistance Rw(Tw) = Rw0 * (1 + alpha * (Tw - T_ref)), so Q = I^2 * Rw(Tw)
+    rises as the winding heats. This is the model for operational forecasting
+    (the linear model is for fitting). Solved as an ODE (scipy solve_ivp).
+
+    Args:
+        params: Thermal parameters of the model.
+        motor: Known winding-resistance constants (Rw0, alpha, T_ref).
+        t: (n,) time vector [s], strictly increasing.
+        current: Motor current [A] -- a scalar (constant) or an (n,) array
+            aligned to t.
+        T_ambient: Scalar ambient temperature [C].
+        Tw0: Initial winding temperature [C]. Defaults to T_ambient.
+        Th0: Initial housing temperature [C]. Defaults to T_ambient.
+        rtol: Relative tolerance for the ODE solver.
+        atol: Absolute tolerance for the ODE solver.
+
+    Returns:
+        TW: (n,) winding temperature [C] aligned to t.
+        TH: (n,) housing temperature [C] aligned to t.
+    """
+    t = np.asarray(t, dtype=float)
+    current = np.asarray(current, dtype=float)
+
+    if Tw0 is None:
+        Tw0 = T_ambient
+    if Th0 is None:
+        Th0 = T_ambient
+
+    def current_at(time: float) -> float:
+        # Constant current, or interpolate the timeseries (0 outside range).
+        if current.ndim == 0:
+            return float(current)
+        return float(np.interp(time, t, current, left=0.0, right=0.0))
+
+    def ode(time: float, x: npt.NDArray) -> list[float]:
+        Tw, Th = x
+        # Temperature-dependent winding resistance and resulting heat input.
+        Rw = motor.Rw0 * (1.0 + motor.alpha * (Tw - motor.T_ref))
+        Qin = current_at(time) ** 2 * Rw
+        # Heat flows out of the winding to ambient and to the housing.
+        Qwa = (Tw - T_ambient) / params.Rwa
+        Qwh = (Tw - Th) / params.Rwh
+        Qha = (Th - T_ambient) / params.Rha
+        dTw = (Qin - Qwa - Qwh) / params.Cw
+        dTh = (Qwh - Qha) / params.Ch
+        return [dTw, dTh]
+
+    sol = solve_ivp(
+        ode,
+        (t[0], t[-1]),
+        [Tw0, Th0],
+        t_eval=t,            # return the solution at the input time points
+        rtol=rtol,
+        atol=atol,
+    )
+    return sol.y[0], sol.y[1]
