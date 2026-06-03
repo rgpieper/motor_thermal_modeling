@@ -71,6 +71,43 @@ def simulate_linear(
     return TW, TH
 
 
+def nonlinear_ode(
+    params: ThermalParams,
+    motor: MotorConstants,
+    current_at: "callable",
+    T_ambient: float,
+):
+    """Build the nonlinear-model right-hand side dx/dt = f(t, [Tw, Th]).
+
+    Shared by `simulate_nonlinear` and the operational-limits code so the
+    model physics (temperature-dependent heat input, node balances) lives in
+    one place.
+
+    Args:
+        params: Thermal parameters.
+        motor: Winding-resistance constants (Rw0, alpha, T_ref).
+        current_at: Callable mapping time [s] -> current [A].
+        T_ambient: Ambient temperature [C].
+
+    Returns:
+        A function ode(time, x) -> [dTw/dt, dTh/dt] in absolute temperatures.
+    """
+    def ode(time: float, x: npt.NDArray) -> list[float]:
+        Tw, Th = x
+        # Temperature-dependent winding resistance and resulting heat input.
+        Rw = motor.Rw0 * (1.0 + motor.alpha * (Tw - motor.T_ref))
+        Qin = current_at(time) ** 2 * Rw
+        # Heat flows out of the winding to ambient and to the housing.
+        Qwa = (Tw - T_ambient) / params.Rwa
+        Qwh = (Tw - Th) / params.Rwh
+        Qha = (Th - T_ambient) / params.Rha
+        dTw = (Qin - Qwa - Qwh) / params.Cw
+        dTh = (Qwh - Qha) / params.Ch
+        return [dTw, dTh]
+
+    return ode
+
+
 def simulate_nonlinear(
     params: ThermalParams,
     motor: MotorConstants,
@@ -120,18 +157,7 @@ def simulate_nonlinear(
             return float(current)
         return float(np.interp(time, t, current, left=0.0, right=0.0))
 
-    def ode(time: float, x: npt.NDArray) -> list[float]:
-        Tw, Th = x
-        # Temperature-dependent winding resistance and resulting heat input.
-        Rw = motor.Rw0 * (1.0 + motor.alpha * (Tw - motor.T_ref))
-        Qin = current_at(time) ** 2 * Rw
-        # Heat flows out of the winding to ambient and to the housing.
-        Qwa = (Tw - T_ambient) / params.Rwa
-        Qwh = (Tw - Th) / params.Rwh
-        Qha = (Th - T_ambient) / params.Rha
-        dTw = (Qin - Qwa - Qwh) / params.Cw
-        dTh = (Qwh - Qha) / params.Ch
-        return [dTw, dTh]
+    ode = nonlinear_ode(params, motor, current_at, T_ambient)
 
     sol = solve_ivp(
         ode,

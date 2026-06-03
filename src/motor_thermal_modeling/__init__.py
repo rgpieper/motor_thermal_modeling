@@ -9,6 +9,14 @@ from .data import (
 )
 from .dataset import Trial
 from .identification import fit, identify_regression, refine_output_error
+from .limits import (
+    capability_curve,
+    continuous_current,
+    peak_current,
+    plot_capability_curve,
+    runaway_current,
+    time_to_failure,
+)
 from .models import simulate_linear, simulate_nonlinear
 from .params import MotorConstants, ThermalParams
 
@@ -21,6 +29,12 @@ __all__ = [
     "identify_regression",
     "refine_output_error",
     "fit",
+    "continuous_current",
+    "runaway_current",
+    "time_to_failure",
+    "capability_curve",
+    "peak_current",
+    "plot_capability_curve",
     "TemperatureStream",
     "DAQStream",
     "load_analyzir_csv",
