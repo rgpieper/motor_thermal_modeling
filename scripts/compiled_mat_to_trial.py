@@ -32,8 +32,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from motor_thermal_modeling.dataset import Trial  # noqa: E402
 
-# Wye convention: effective winding temp = (active + 2*inactive)/3.
-WYE_WINDING_WEIGHTS = {"active": 1.0, "inactive": 2.0}
+# Delta convention: effective winding temp = (active + 2*inactive)/3
+# (1 hot direct phase + 2 cooler series phases). Wye motors would use
+# (2*active + inactive)/3.
+DELTA_WINDING_WEIGHTS = {"active": 1.0, "inactive": 2.0}
 
 
 def compiled_mat_to_trial(
@@ -50,13 +52,13 @@ def compiled_mat_to_trial(
     Args:
         path: Path to a compiled .mat file.
         winding_weights: ROI weights for the effective winding temperature.
-            Defaults to the Wye convention (active + 2*inactive)/3.
+            Defaults to the Delta convention (active + 2*inactive)/3.
 
     Returns:
         A Trial with t, q, winding temp (Tw), housing temp (Th), ambient.
     """
     if winding_weights is None:
-        winding_weights = WYE_WINDING_WEIGHTS
+        winding_weights = DELTA_WINDING_WEIGHTS
 
     # squeeze_me + struct_as_record=False -> access fields as attributes.
     d = loadmat(path, squeeze_me=True, struct_as_record=False)["data"]

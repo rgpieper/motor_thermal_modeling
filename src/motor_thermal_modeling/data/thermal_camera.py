@@ -17,8 +17,13 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-# Wye convention: effective winding temp = (active + 2*inactive)/3.
-WYE_WINDING_WEIGHTS = {"active": 1.0, "inactive": 2.0}
+# Effective winding temperature = spatial average of the phase ROIs under a
+# DC line-to-line characterization test. The weighting depends on winding
+# topology:
+#   Delta: 1 hot direct phase + 2 cooler series phases -> (active+2*inactive)/3
+#   Wye:   2 energized phases + 1 unenergized phase    -> (2*active+inactive)/3
+DELTA_WINDING_WEIGHTS = {"active": 1.0, "inactive": 2.0}
+WYE_WINDING_WEIGHTS = {"active": 2.0, "inactive": 1.0}
 
 # AnalyzIR timestamp format, e.g. "2024-03-11 16:00:30:205" (colon before ms).
 _ANALYZIR_TIME_FMT = "%Y-%m-%d %H:%M:%S:%f"
@@ -70,8 +75,9 @@ def load_analyzir_csv(
         path: Path to the AnalyzIR CSV.
         unit: Temperature unit of the file, "C" or "F" (the export omits it).
         winding_weights: ROI weights for the effective winding temperature,
-            e.g. {"active": 1.0, "inactive": 2.0}. Defaults to the Wye
-            convention (active + 2*inactive)/3.
+            e.g. {"active": 1.0, "inactive": 2.0}. Defaults to the Delta
+            convention (active + 2*inactive)/3; pass WYE_WINDING_WEIGHTS for
+            Wye-wound motors.
         frame_label: Column-name prefix identifying the housing/frame ROI.
 
     Returns:
@@ -79,7 +85,7 @@ def load_analyzir_csv(
         frame temperatures in Celsius.
     """
     if winding_weights is None:
-        winding_weights = WYE_WINDING_WEIGHTS
+        winding_weights = DELTA_WINDING_WEIGHTS
 
     df = pd.read_csv(path)
 
