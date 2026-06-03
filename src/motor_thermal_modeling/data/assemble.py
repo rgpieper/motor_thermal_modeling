@@ -61,6 +61,48 @@ def heating_onset_index(
     return int(hits[0]) if hits.size else int(np.argmax(above))
 
 
+def rise_onset_index(
+    signal: npt.ArrayLike,
+    t: npt.ArrayLike,
+    baseline_s: float = 10.0,
+    k_std: float = 4.0,
+    min_rise: float = 0.2,
+    min_on_s: float = 1.0,
+) -> int:
+    """Index where a temperature signal sustains a rise above baseline noise.
+
+    Establishes a baseline mean/std from the first `baseline_s` of the
+    signal, then returns the first sample beginning a run of at least
+    `min_on_s` that exceeds the baseline by max(k_std*std, min_rise). Used to
+    find the foot of the winding rise for onset-to-onset clock alignment.
+    Assumes the recording starts before the rise (a real pre-rise baseline
+    exists).
+
+    Args:
+        signal: Temperature samples.
+        t: Matching time vector [s].
+        baseline_s: Pre-rise window used to set the baseline [s].
+        k_std: Rise threshold in baseline-noise standard deviations.
+        min_rise: Absolute floor on the threshold above baseline [C].
+        min_on_s: Minimum sustained-above duration (debounce) [s].
+
+    Returns:
+        Index of the rise foot.
+    """
+    sig = np.asarray(signal, dtype=float)
+    dt = float(np.median(np.diff(np.asarray(t, dtype=float))))
+    n_base = max(5, int(baseline_s / dt))
+    base = sig[:n_base].mean()
+    std = sig[:n_base].std()
+    above = sig > base + max(k_std * std, min_rise)
+    n = max(1, int(round(min_on_s / dt)))
+    if n == 1:
+        return int(np.argmax(above))
+    run = np.convolve(above.astype(int), np.ones(n, dtype=int), mode="valid")
+    hits = np.where(run == n)[0]
+    return int(hits[0]) if hits.size else int(np.argmax(above))
+
+
 def assemble_trial(
     temp: TemperatureStream,
     daq: DAQStream,

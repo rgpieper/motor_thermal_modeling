@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from motor_thermal_modeling.data.assemble import (  # noqa: E402
     assemble_trial,
     heating_onset_index,
+    rise_onset_index,
 )
 from motor_thermal_modeling.data.daq import (  # noqa: E402
     DAQStream,
@@ -41,98 +42,45 @@ from motor_thermal_modeling.data.thermal_camera import (  # noqa: E402
     load_analyzir_csv,
 )
 from motor_thermal_modeling.dataset import Trial  # noqa: E402
-from motor_thermal_modeling.identification import (  # noqa: E402
-    identify_regression,
-)
-from motor_thermal_modeling.models import simulate_linear  # noqa: E402
 
 
 def estimate_offset(
     temp: TemperatureStream,
     daq: DAQStream,
-    current,
-    dt: float = 0.5,
-    window_s: float = 300.0,
-    max_lag: float = 90.0,
-    post_margin: float = 10.0,
-    coarse: float = 1.0,
-    fine: float = 0.1,
-    rise_C: float = 0.3,
+    baseline_s: float = 10.0,
+    k_std: float = 4.0,
+    min_on_s: float = 1.0,
 ) -> float:
-    """Estimate the daq->temp clock offset that best explains the data.
+    """Estimate the daq->temp clock offset by onset-to-onset alignment.
 
-    The offset is the only thing that aligns the heat input to the measured
-    temperature, so the search holds the temperature window FIXED (a common
-    grid over the whole recording, independent of the offset) and slides only
-    q. The objective is the winding RMSE over an early window spanning the
-    rise -- where alignment is identifiable (the full trajectory is dominated
-    by slow dynamics and is nearly insensitive to the offset).
+    Anchors the heating onset independently on each clock and takes their
+    difference: the sharp, debounced voltage step on the DAQ clock, and the
+    foot of the winding-temperature rise (first sustained excursion above
+    baseline noise) on the temperature clock.
 
-    Holding the window fixed is what makes the estimate well-posed: if instead
-    each candidate trial were trimmed to its own heating onset, the objective
-    would be confounded with where the window starts, and the result would
-    depend on the onset definition rather than on the physical alignment.
+    This deliberately does NOT use the fitting RMSE to align. The RMSE is
+    nearly flat over several seconds of misalignment -- the model absorbs the
+    error into Cw -- so an RMSE search cannot pin the offset and drifts q a
+    few seconds ahead of the actual winding rise. Anchoring on the physical
+    onsets puts q's turn-on right at the winding rise, and empirically gives
+    equal-or-better RMSE with a more trustworthy Cw.
 
     Args:
         temp: Temperature stream.
         daq: DAQ voltage stream.
-        current: Prescribed current [A] (scalar or per-sample array).
-        dt: Common-grid sample period used during the search [s].
-        window_s: Length of the early (post-rise) window scored [s].
-        max_lag: Largest plausible lag of the visible winding rise behind the
-            true heating onset [s] -- lower bound on the search.
-        post_margin: Allow q's turn-on slightly past the visible rise [s].
-        coarse: Coarse search step [s].
-        fine: Fine search step [s].
-        rise_C: Winding rise above baseline marking the rise onset [C].
+        baseline_s: Pre-rise window used to set the winding baseline [s].
+        k_std: Winding-rise threshold in baseline-noise std devs.
+        min_on_s: Sustained-rise duration required (debounce) [s].
 
     Returns:
         The estimated offset Delta [s] (temp_time = daq_time + Delta).
     """
-    # Onset references: winding rise (temp clock) and the sustained voltage
-    # step (daq clock, glitch-robust).
-    base = temp.winding[:200].mean()
-    t0_T = temp.t[int(np.argmax(temp.winding > base + rise_C))]
-    t0_V = daq.t[heating_onset_index(daq.voltage, daq.t)]
-    seed = t0_T - t0_V  # offset that puts q's turn-on at the visible rise
-
-    q_daq = daq.voltage * np.asarray(current, dtype=float)
-
-    # Fixed temperature grid/window over the whole recording (offset-free).
-    T0 = temp.t[0]
-    grid = np.arange(0.0, temp.t[-1] - T0, dt)
-    times = T0 + grid
-    Tw = np.interp(times, temp.t, temp.winding)
-    Th = np.interp(times, temp.t, temp.frame)
-    pre = times < t0_T
-    ambient = float(np.concatenate([Tw[pre], Th[pre]]).mean())
-
-    # Score window: spans the winding rise (a bit before to window_s after).
-    rise_i = int((t0_T - T0) / dt)
-    w0 = max(0, rise_i - int(30.0 / dt))
-    w1 = rise_i + int(window_s / dt)
-
-    def cost(offset: float) -> float:
-        # Only q moves with the offset; the temperature window is fixed.
-        q = np.clip(
-            np.interp(times, daq.t + offset, q_daq, left=0.0, right=0.0),
-            0.0, None,
-        )
-        trial = Trial(t=grid, q=q, Tw=Tw, Th=Th, T_ambient=ambient)
-        p = identify_regression(trial)
-        if min(p.Rwa, p.Rha, p.Rwh, p.Cw, p.Ch) <= 0.0:
-            return 1e6  # non-physical fit -> reject this offset
-        TW, _ = simulate_linear(p, grid, q, ambient, Tw0=Tw[0], Th0=Th[0])
-        r = float(np.sqrt(np.mean((TW[w0:w1] - Tw[w0:w1]) ** 2)))
-        return r if np.isfinite(r) else 1e6
-
-    # Coarse-then-fine search over a physically bounded offset range.
-    lo, hi = seed - max_lag, seed + post_margin
-    coarse_grid = np.arange(lo, hi + 1e-9, coarse)
-    best = coarse_grid[int(np.argmin([cost(o) for o in coarse_grid]))]
-    fine_grid = best + np.arange(-coarse, coarse + 1e-9, fine)
-    best = float(fine_grid[int(np.argmin([cost(o) for o in fine_grid]))])
-    return best
+    i_v = heating_onset_index(daq.voltage, daq.t)
+    i_w = rise_onset_index(
+        temp.winding, temp.t,
+        baseline_s=baseline_s, k_std=k_std, min_on_s=min_on_s,
+    )
+    return float(temp.t[i_w] - daq.t[i_v])
 
 
 def build_trial(
@@ -156,7 +104,7 @@ def build_trial(
     """
     temp = load_analyzir_csv(temp_csv, unit=unit)
     daq = load_daq_csv(daq_csv)
-    offset = estimate_offset(temp, daq, current, dt=dt)
+    offset = estimate_offset(temp, daq)
     trial = assemble_trial(temp, daq, current, offset=offset, grid_dt=dt)
     return trial, offset
 
